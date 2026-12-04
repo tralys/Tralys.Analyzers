@@ -13,6 +13,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   outside its owners, and TRA0007 an owner member name that names no member or several. The package generates the
   attribute into each assembly that uses it.
 
+### Fixed
+
+- TRA0002 missed a suppression that passed `checkId` by name ahead of `category`; it now reads the rule id by parameter.
+
 ## [0.1.0] - 2026-11-23
 
 ### Changed

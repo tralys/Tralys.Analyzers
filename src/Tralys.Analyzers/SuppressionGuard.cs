@@ -57,11 +57,12 @@ public sealed class SuppressionGuard : IIncrementalGenerator
     {
         if (
             attribute.ArgumentList is not { Arguments: { Count: >= 2 } arguments }
-            || model.GetSymbolInfo(attribute, token).Symbol?.ContainingType is not { } type
+            || model.GetSymbolInfo(attribute, token).Symbol
+                is not IMethodSymbol { ContainingType: { } type } constructor
             || type.ContainingNamespace.ToDisplayString() != "System.Diagnostics.CodeAnalysis"
             || type.Name
                 is not ("SuppressMessageAttribute" or "UnconditionalSuppressMessageAttribute")
-            || model.GetConstantValue(arguments[1].Expression, token).Value is not string checkId
+            || CheckId(arguments, constructor, model, token) is not { } checkId
         )
             return null;
 
@@ -77,6 +78,28 @@ public sealed class SuppressionGuard : IIncrementalGenerator
             location.GetLineSpan().Span,
             id
         );
+    }
+
+    // By parameter, not position: a named argument may come in any order.
+    static string? CheckId(
+        SeparatedSyntaxList<AttributeArgumentSyntax> arguments,
+        IMethodSymbol constructor,
+        SemanticModel model,
+        CancellationToken token
+    )
+    {
+        for (var i = 0; i < arguments.Count; i++)
+        {
+            var argument = arguments[i];
+            if (argument.NameEquals is not null)
+                continue;
+            var name =
+                argument.NameColon?.Name.Identifier.ValueText
+                ?? (i < constructor.Parameters.Length ? constructor.Parameters[i].Name : null);
+            if (name == "checkId")
+                return model.GetConstantValue(argument.Expression, token).Value as string;
+        }
+        return null;
     }
 
     readonly record struct Suppression(

@@ -80,6 +80,9 @@ public sealed class NullForgivingTests
 
                 [SuppressMessage("Style", "IDE0060")]
                 public int Zero(int unused) => 0;
+
+                [SuppressMessage(checkId: "TRA0006", category: "Tralys.Analyzers")]
+                public int One() => 1;
             }
             """;
 
@@ -90,6 +93,7 @@ public sealed class NullForgivingTests
             .IsEquivalentTo([
                 ("TRA0002", Harness.LineOf(source, "TRA0001:")),
                 ("TRA0002", Harness.LineOf(source, "\"TRA0001\")")),
+                ("TRA0002", Harness.LineOf(source, "checkId:")),
             ]);
     }
 }

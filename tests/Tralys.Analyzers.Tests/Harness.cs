@@ -26,6 +26,54 @@ static class Harness
         return reported.Select(Located);
     }
 
+    public static async Task<IEnumerable<(string Id, int Line)>> AnalyzeGenerated(
+        DiagnosticAnalyzer analyzer,
+        IIncrementalGenerator generator,
+        string source,
+        params MetadataReference[] references
+    )
+    {
+        var generated = CompileGenerated("Sample", generator, source, references);
+        var reported = await generated.WithAnalyzers([analyzer]).GetAnalyzerDiagnosticsAsync();
+        return reported.Select(Located);
+    }
+
+    public static MetadataReference ReferenceGenerated(
+        string name,
+        IIncrementalGenerator generator,
+        string source
+    ) => CompileGenerated(name, generator, source, []).ToMetadataReference();
+
+    static Compilation CompileGenerated(
+        string name,
+        IIncrementalGenerator generator,
+        string source,
+        MetadataReference[] references
+    )
+    {
+        var compilation = CSharpCompilation.Create(
+            name,
+            [CSharpSyntaxTree.ParseText(source, Parse, name + ".cs")],
+            [.. References, .. references],
+            new CSharpCompilationOptions(
+                OutputKind.DynamicallyLinkedLibrary,
+                nullableContextOptions: NullableContextOptions.Enable
+            )
+        );
+        CSharpGeneratorDriver
+            .Create([generator.AsSourceGenerator()], parseOptions: Parse)
+            .RunGeneratorsAndUpdateCompilation(compilation, out var generated, out _);
+        var broken = generated
+            .GetDiagnostics()
+            .Where(d => d.Severity == DiagnosticSeverity.Error)
+            .ToArray();
+        if (broken.Length > 0)
+            throw new InvalidOperationException(
+                string.Join("\n", broken.Select(d => d.ToString()))
+            );
+        return generated;
+    }
+
     public static IEnumerable<(string Id, int Line)> Generate(
         IIncrementalGenerator generator,
         string source

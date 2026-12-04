@@ -5,6 +5,14 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `[OwnedBy]` marks a protocol step its owners run; TRA0006 rejects a call, method reference or property access from
+  outside its owners, and TRA0007 an owner member name that names no member or several. The package generates the
+  attribute into each assembly that uses it.
+
 ## [0.1.0] - 2026-11-23
 
 ### Changed

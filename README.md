@@ -13,10 +13,12 @@ It is a development dependency, so it never reaches the consumers of a package t
 | Rule | Severity | Reports |
 |---|---|---|
 | TRA0001 | Error | A null-forgiving operator: `x!`, `null!`, `default!` |
-| TRA0002 | Error | A `[SuppressMessage]` naming TRA0001, TRA0003, TRA0004 or TRA0005 |
+| TRA0002 | Error | A `[SuppressMessage]` naming TRA0001, TRA0003, TRA0004, TRA0005, TRA0006 or TRA0007 |
 | TRA0003 | Error | `#nullable disable`, a `#pragma` or `.editorconfig` severity that silences a nullable warning |
 | TRA0004 | Error | `Nullable` not `enable`, warning level 0, `NoWarn`/`WarningsNotAsErrors` for a nullable warning |
 | TRA0005 | Error | `[AllowNull]` or `[NotNull]` on a field or auto-property |
+| TRA0006 | Error | A call, method reference or property access to an `[OwnedBy]` step from outside its owners |
+| TRA0007 | Error | An `[OwnedBy]` owner member name that names no member, or several |
 
 ## The compiler's null checks stay on
 
@@ -36,3 +38,12 @@ TRA0005 allows `[AllowNull]` alongside `[MaybeNull]`, which is an honest nullabl
 type parameter, such as a pooled slot cleared to `default`, which C# has no other way to spell.
 
 Generated code is not checked.
+
+## A protocol step runs only through its owners
+
+`[OwnedBy(typeof(Teardown))]` on a method, constructor or property makes it one step of a protocol `Teardown` runs:
+anything outside `Teardown`, its nested types and its lambdas that calls it, takes it as a delegate or reads it fails
+the build, so a new path goes through the owner instead of sequencing the steps by hand.
+`[OwnedBy(typeof(Teardown), nameof(Teardown.Leave))]` admits only the members named. The package generates the attribute
+into each assembly that uses it (`Tralys.Analyzers.OwnedByAttribute`), and a call from an assembly that references it is
+held to it too.

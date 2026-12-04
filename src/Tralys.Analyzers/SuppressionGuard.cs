@@ -11,7 +11,15 @@ namespace Tralys.Analyzers;
 [Generator(LanguageNames.CSharp)]
 public sealed class SuppressionGuard : IIncrementalGenerator
 {
-    static readonly ImmutableHashSet<string> Guarded = ["TRA0001", "TRA0003", "TRA0004", "TRA0005"];
+    static readonly ImmutableHashSet<string> Guarded =
+    [
+        "TRA0001",
+        "TRA0003",
+        "TRA0004",
+        "TRA0005",
+        "TRA0006",
+        "TRA0007",
+    ];
 
     static readonly DiagnosticDescriptor Suppressed = new(
         "TRA0002",

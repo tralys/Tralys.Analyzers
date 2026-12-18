@@ -32,9 +32,11 @@ static class FramePaths
     }
 
     public static bool IsCarrier(IAnonymousFunctionOperation lambda) =>
-        lambda.Parent is IDelegateCreationOperation { Type: INamedTypeSymbol type }
-            && Marked(type.OriginalDefinition)
-        || Symbols.ArgumentOf(lambda) is { Parameter: { } parameter } && Marked(parameter);
+        lambda.Parent is IDelegateCreationOperation creation && IsCarrier(creation);
+
+    public static bool IsCarrier(IDelegateCreationOperation creation) =>
+        creation.Type is INamedTypeSymbol type && Marked(type.OriginalDefinition)
+        || Symbols.ArgumentOf(creation) is { Parameter: { } parameter } && Marked(parameter);
 
     public static bool IsRoot(IOperation operation) =>
         operation switch

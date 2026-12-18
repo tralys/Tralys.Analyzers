@@ -16,6 +16,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Tralys.Ui's:
   - a member carrying an attribute whose class is marked `[FramePath]` is a frame path;
   - a call on `this` to a virtual or abstract member reaches every override in the compilation that `this` can be;
+  - a method group converted to a marked delegate type or passed to a marked parameter makes the method it names a
+    frame path, as a lambda there is one;
   - `[ColdPath]` on a frame-path member, an override of one included, takes it off the frame path and stops the reach
     through it;
   - `Enum.HasFlag` is not reported as boxing, since the JIT removes both boxes.

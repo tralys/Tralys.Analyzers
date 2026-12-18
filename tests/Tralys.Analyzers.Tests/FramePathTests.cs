@@ -716,6 +716,64 @@ public sealed class FramePathTests
     }
 
     [Test]
+    public async Task A_method_group_carrying_the_frame_path_holds_the_method_it_names_and_the_overrides_this_can_be()
+    {
+        const string source = """
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            using Tralys.Analyzers;
+
+            [FramePath]
+            delegate void Handler(int fact);
+
+            static class Data
+            {
+                public static readonly IEnumerable<int> Values = new List<int>();
+            }
+
+            abstract class Reaction
+            {
+                readonly Handler _handler;
+
+                protected Reaction()
+                {
+                    _handler = Count;
+                    Then(Tick);
+                    Then(Drain);
+                    Then(Warm);
+                }
+
+                static void Then([FramePath] Action drain) { }
+
+                void Count(int fact) => _ = Data.Values.Sum();
+
+                void Tick() => _ = Data.Values.Count();
+
+                protected abstract void Drain();
+
+                [ColdPath]
+                void Warm() => _ = Data.Values.Max();
+            }
+
+            sealed class Kills : Reaction
+            {
+                protected override void Drain() => Step();
+
+                static void Step() => _ = Data.Values.Min();
+            }
+            """;
+
+        await Assert
+            .That(await Reached(source))
+            .IsEquivalentTo([
+                ("TRA0008", Harness.LineOf(source, "Data.Values.Sum()")),
+                ("TRA0008", Harness.LineOf(source, "Data.Values.Count()")),
+                ("TRA0008", Harness.LineOf(source, "Data.Values.Min()")),
+            ]);
+    }
+
+    [Test]
     public async Task A_local_function_marked_for_the_frame_path_is_one_wherever_it_is_written()
     {
         const string source = """

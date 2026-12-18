@@ -12,7 +12,8 @@ namespace Tralys.Analyzers;
 /// frame path is a member marked <c>[FramePath]</c> or carrying an attribute whose class is marked, every override and
 /// interface implementation of one, its accessors, every member of a type so marked, every local function so marked,
 /// and every lambda converted to a marked delegate type or passed to a marked parameter. A member marked
-/// <c>[ColdPath]</c> is none of these.</summary>
+/// <c>[ColdPath]</c> is none of these. A method a method group so converted or passed names is a frame path too, held
+/// by <see cref="FramePathReachAnalyzer"/>, since only the whole compilation shows what names it.</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class FramePathAnalyzer : DiagnosticAnalyzer
 {

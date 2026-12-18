@@ -12,10 +12,13 @@ namespace Tralys.Analyzers;
 /// (TRA0008–TRA0013): a method, accessor, indexer, constructor, operator or local function that a frame-path member
 /// calls, directly or through other members of the compilation, reports what it allocates under the same rule, naming
 /// the frame-path member that reaches it. A call to a virtual or abstract member on <c>this</c> also reaches every
-/// override of it in the compilation that <c>this</c> can be. Only calls reach: a method group, an event handler or a
-/// lambda carries none of what it would run, and neither a call into another assembly nor one that builds what a
-/// <c>throw</c> throws, which runs only as the frame faults, is followed; nor is a member marked <c>[ColdPath]</c>. Any
-/// other call through an interface or a virtual member reaches only that member's own body.</summary>
+/// override of it in the compilation that <c>this</c> can be. A method group converted to a marked delegate type or
+/// passed to a marked parameter is a frame path the way such a lambda is: the method of the compilation it names is
+/// held to the bans and reaches what it calls, and so is every override of it that <c>this</c> can be when the group
+/// names one on <c>this</c>. Otherwise only calls reach: a method group, an event handler or a lambda carries none of
+/// what it would run, and neither a call into another assembly nor one that builds what a <c>throw</c> throws, which
+/// runs only as the frame faults, is followed; nor is a member marked <c>[ColdPath]</c>. Any other call through an
+/// interface or a virtual member reaches only that member's own body.</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
 {
@@ -71,6 +74,8 @@ public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
         readonly ConcurrentBag<Member> _members = [];
         readonly ConcurrentBag<ISymbol> _initializers = [];
         readonly ConcurrentBag<ISymbol> _chained = [];
+        readonly ConcurrentBag<ISymbol> _carried = [];
+        readonly ConcurrentBag<Hook> _carriedHooks = [];
 
         public void Add(OperationBlockAnalysisContext context)
         {
@@ -136,6 +141,15 @@ public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
                     }
                     break;
                 default:
+                    if (
+                        operation
+                            is IDelegateCreationOperation
+                            {
+                                Target: IMethodReferenceOperation reference,
+                            } creation
+                        && FramePaths.IsCarrier(creation)
+                    )
+                        Carry(new Call(reference.Method, reference.Instance));
                     if (member is null)
                         break;
                     if (bans)
@@ -156,6 +170,14 @@ public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
             }
             foreach (var child in operation.ChildOperations)
                 Visit(child, member, bans, follows);
+        }
+
+        void Carry(Call call)
+        {
+            if (Normalize(call.Method) is { } method)
+                _carried.Add(method);
+            if (Dispatched(call) is { } hook)
+                _carriedHooks.Add(hook);
         }
 
         // A base call runs the member it names; any other call on this runs whichever override this is.
@@ -283,6 +305,14 @@ public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
                 reachedFrom.Add(root.Symbol, null);
                 queue.Enqueue(root.Symbol);
             }
+
+            var carried = new List<ISymbol>(_carried);
+            foreach (var hook in _carriedHooks)
+                carried.AddRange(Overriding(hook));
+            carried.Sort(Symbols.Order);
+            foreach (var symbol in carried)
+                Reach(symbol, null);
+
             while (queue.Count > 0)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
@@ -293,13 +323,8 @@ public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
                         Reach(callee, caller);
                     foreach (var hook in member.Hooks)
                     {
-                        if (!overrides.TryGetValue(hook.Method, out var overriding))
-                            continue;
-                        foreach (var method in overriding)
-                        {
-                            if (method.ContainingType.DerivesFrom(hook.Self))
-                                Reach(method, caller);
-                        }
+                        foreach (var method in Overriding(hook))
+                            Reach(method, caller);
                     }
                 }
                 if (
@@ -332,8 +357,8 @@ public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
             foreach (var reached in reachedFrom)
             {
                 if (
-                    reached.Value is null
-                    || !members.TryGetValue(reached.Key, out var member)
+                    !members.TryGetValue(reached.Key, out var member)
+                    || member.Root
                     || member.Bans.Count == 0
                 )
                     continue;
@@ -349,7 +374,18 @@ public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
                     );
             }
 
-            void Reach(ISymbol callee, ISymbol caller)
+            IEnumerable<IMethodSymbol> Overriding(Hook hook)
+            {
+                if (!overrides.TryGetValue(hook.Method, out var overriding))
+                    yield break;
+                foreach (var method in overriding)
+                {
+                    if (method.ContainingType.DerivesFrom(hook.Self))
+                        yield return method;
+                }
+            }
+
+            void Reach(ISymbol callee, ISymbol? caller)
             {
                 if (
                     reachedFrom.ContainsKey(callee)

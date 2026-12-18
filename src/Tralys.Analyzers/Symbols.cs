@@ -61,10 +61,8 @@ static class Symbols
         return method;
     }
 
-    public static IArgumentOperation? ArgumentOf(IAnonymousFunctionOperation lambda)
+    public static IArgumentOperation? ArgumentOf(IDelegateCreationOperation creation)
     {
-        if (lambda.Parent is not IDelegateCreationOperation creation)
-            return null;
         IOperation value = creation;
         var use = creation.Parent;
         while (

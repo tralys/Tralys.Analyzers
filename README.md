@@ -64,7 +64,9 @@ iterators and allocating enumerators, `params` arrays, string concatenation, cap
   accessors; on a type, every member of the type.
 - On an attribute class it marks every member that carries the attribute, so a library can make its per-frame hooks
   frame paths in its consumers' code.
-- On a delegate type it marks every lambda converted to it, and on a parameter every lambda passed to it.
+- On a delegate type it marks every lambda converted to it, and on a parameter every lambda passed to it. A method
+  group converted to it or passed to it marks the method it names, when that method is in the same compilation, and
+  every override of it in the compilation that `this` can be when the group names one on `this`.
 - Every member of the same compilation a frame path calls is held to the same rules, directly or through other members,
   and the report names the frame path that reaches it. A call to a virtual or abstract member on `this` also reaches
   every override in the compilation that `this` can be, so a base that seals its frame-path member and calls hooks

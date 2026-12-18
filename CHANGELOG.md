@@ -5,6 +5,20 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- A call from a frame path through an interface member, or to a virtual or abstract member on any receiver, reaches
+  every implementation or override in the compilation that the receiver can be, as one on `this` already did: a type
+  the receiver's static type names, derives from or implements, or one that satisfies a type parameter's constraints,
+  which a static abstract member or operator called through one reaches too. A `foreach` over a struct enumerator
+  reaches its `Dispose`, and a `using` on an interface reaches every `Dispose` of a type implementing it. A call into
+  another assembly is still not followed, so a mark on an interface member is needed only where its implementations
+  live in assemblies that never call it. Code that built may now fail TRA0008–TRA0013.
+- `[ColdPath]` on an interface, virtual or abstract member stops the reach through a call to it, as it does on any
+  other member: none of its implementations or overrides is reached through it.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added

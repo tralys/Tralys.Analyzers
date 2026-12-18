@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Tralys.Analyzers;
 
-readonly record struct Call(IMethodSymbol Method, IOperation? Receiver);
+readonly record struct Call(IMethodSymbol Method, ITypeSymbol? Receiver);
 
 sealed class Calls(Compilation compilation)
 {
@@ -20,25 +20,35 @@ sealed class Calls(Compilation compilation)
         switch (operation)
         {
             case IInvocationOperation invocation:
-                yield return new(invocation.TargetMethod, invocation.Instance);
+                yield return new(
+                    invocation.TargetMethod,
+                    On(invocation.Instance, invocation.ConstrainedToType)
+                );
                 break;
             case IObjectCreationOperation { Constructor: { } constructor }:
                 yield return new(constructor, null);
                 break;
             case IPropertyReferenceOperation reference:
-                foreach (var call in Accessed(reference, reference.Property, reference.Instance))
+                foreach (
+                    var call in Accessed(
+                        reference,
+                        reference.Property,
+                        On(reference.Instance, reference.ConstrainedToType)
+                    )
+                )
                     yield return call;
                 break;
             case IImplicitIndexerReferenceOperation indexer:
+                var instance = On(indexer.Instance, null);
                 if (indexer.LengthSymbol is IPropertySymbol { GetMethod: { } length })
-                    yield return new(length, indexer.Instance);
+                    yield return new(length, instance);
                 if (indexer.IndexerSymbol is IPropertySymbol property)
                 {
-                    foreach (var call in Accessed(indexer, property, indexer.Instance))
+                    foreach (var call in Accessed(indexer, property, instance))
                         yield return call;
                 }
                 else if (indexer.IndexerSymbol is IMethodSymbol method)
-                    yield return new(method, indexer.Instance);
+                    yield return new(method, instance);
                 break;
             case IDeconstructionAssignmentOperation
             {
@@ -61,27 +71,27 @@ sealed class Calls(Compilation compilation)
             {
                 EventReference: IEventReferenceOperation { Event: var e } reference,
             } assignment when (assignment.Adds ? e.AddMethod : e.RemoveMethod) is { } accessor:
-                yield return new(accessor, reference.Instance);
+                yield return new(accessor, On(reference.Instance, reference.ConstrainedToType));
                 break;
             case IBinaryOperation { OperatorMethod: { } method } binary:
-                yield return Operator(method, binary.LeftOperand);
+                yield return Operator(method, binary.LeftOperand, binary.ConstrainedToType);
                 break;
             case IUnaryOperation { OperatorMethod: { } method } unary:
-                yield return Operator(method, unary.Operand);
+                yield return Operator(method, unary.Operand, unary.ConstrainedToType);
                 break;
             case IIncrementOrDecrementOperation { OperatorMethod: { } method } step:
-                yield return Operator(method, step.Target);
+                yield return Operator(method, step.Target, step.ConstrainedToType);
                 break;
             case ICompoundAssignmentOperation compound:
                 if (compound.InConversion.MethodSymbol is { } into)
                     yield return new(into, null);
                 if (compound.OperatorMethod is { } op)
-                    yield return Operator(op, compound.Target);
+                    yield return Operator(op, compound.Target, compound.ConstrainedToType);
                 if (compound.OutConversion.MethodSymbol is { } back)
                     yield return new(back, null);
                 break;
-            case IConversionOperation { OperatorMethod: { } method }:
-                yield return new(method, null);
+            case IConversionOperation { OperatorMethod: { } method } conversion:
+                yield return new(method, conversion.ConstrainedToType);
                 break;
             case IForEachLoopOperation { Syntax: CommonForEachStatementSyntax syntax } loop
                 when loop.SemanticModel is { } model:
@@ -90,22 +100,31 @@ sealed class Calls(Compilation compilation)
                 break;
             case IUsingOperation @using:
                 foreach (var dispose in Disposed(@using.Resources))
-                    yield return new(dispose, null);
+                    yield return dispose;
                 break;
             case IUsingDeclarationOperation declaration:
                 foreach (var dispose in Disposed(declaration.DeclarationGroup))
-                    yield return new(dispose, null);
+                    yield return dispose;
                 break;
         }
     }
 
-    static Call Operator(IMethodSymbol method, IOperation target) =>
-        new(method, method.IsStatic ? null : target);
+    // A base call runs the member it names, whatever overrides it.
+    public static ITypeSymbol? On(IOperation? instance, ITypeSymbol? constrained) =>
+        instance switch
+        {
+            null => constrained,
+            IInstanceReferenceOperation { Syntax: BaseExpressionSyntax } => null,
+            _ => instance.Type,
+        };
+
+    static Call Operator(IMethodSymbol method, IOperation target, ITypeSymbol? constrained) =>
+        new(method, method.IsStatic ? constrained : On(target, null));
 
     static IEnumerable<Call> Accessed(
         IOperation reference,
         IPropertySymbol property,
-        IOperation? instance
+        ITypeSymbol? instance
     )
     {
         var (reads, writes) = Uses(reference, property);
@@ -170,19 +189,27 @@ sealed class Calls(Compilation compilation)
     )
     {
         var info = model.GetForEachStatementInfo(syntax);
-        if (info.GetEnumeratorMethod is { } enumerator)
-            yield return new(enumerator, loop.Collection);
-        foreach (
-            var method in new[]
-            {
-                info.MoveNextMethod,
-                info.CurrentProperty?.GetMethod,
-                info.DisposeMethod,
-            }
+        // The compiler walks an array or a string by index, whatever enumerator it reports.
+        if (
+            model.GetTypeInfo(syntax.Expression).Type
+            is not (IArrayTypeSymbol or { SpecialType: SpecialType.System_String })
         )
         {
-            if (method is not null)
-                yield return new(method, null);
+            if (info.GetEnumeratorMethod is { } enumerator)
+                yield return new(enumerator, On(loop.Collection, null));
+            var iterated = info.GetEnumeratorMethod?.ReturnType;
+            foreach (
+                var method in new[]
+                {
+                    info.MoveNextMethod,
+                    info.CurrentProperty?.GetMethod,
+                    info.DisposeMethod,
+                }
+            )
+            {
+                if (method is not null)
+                    yield return new(method, method.IsStatic ? null : iterated);
+            }
         }
         if (syntax is ForEachVariableStatementSyntax variables)
         {
@@ -191,7 +218,7 @@ sealed class Calls(Compilation compilation)
         }
     }
 
-    IEnumerable<IMethodSymbol> Disposed(IOperation resources)
+    IEnumerable<Call> Disposed(IOperation resources)
     {
         if (resources is IVariableDeclarationGroupOperation group)
         {
@@ -211,20 +238,21 @@ sealed class Calls(Compilation compilation)
         }
     }
 
-    IEnumerable<IMethodSymbol> Disposed(ITypeSymbol type)
+    IEnumerable<Call> Disposed(ITypeSymbol type)
     {
-        if (
-            _dispose is not null
-            && type.FindImplementationForInterfaceMember(_dispose) is IMethodSymbol dispose
-        )
-            yield return dispose;
+        if (_dispose is null)
+            yield break;
+        if (type.FindImplementationForInterfaceMember(_dispose) is IMethodSymbol dispose)
+            yield return new(dispose, type);
         else if (type.IsRefLikeType)
         {
             foreach (var member in type.GetMembers("Dispose"))
             {
                 if (member is IMethodSymbol { IsStatic: false, Parameters.IsEmpty: true } method)
-                    yield return method;
+                    yield return new(method, type);
             }
         }
+        else if (type is ITypeParameterSymbol or { TypeKind: TypeKind.Interface })
+            yield return new(_dispose, type);
     }
 }

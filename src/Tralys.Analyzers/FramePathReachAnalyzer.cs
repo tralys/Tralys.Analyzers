@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -11,14 +10,16 @@ namespace Tralys.Analyzers;
 /// <summary>Holds every member a frame path calls in its own compilation to <see cref="FramePathAnalyzer"/>'s bans
 /// (TRA0008–TRA0013): a method, accessor, indexer, constructor, operator or local function that a frame-path member
 /// calls, directly or through other members of the compilation, reports what it allocates under the same rule, naming
-/// the frame-path member that reaches it. A call to a virtual or abstract member on <c>this</c> also reaches every
-/// override of it in the compilation that <c>this</c> can be. A method group converted to a marked delegate type or
-/// passed to a marked parameter is a frame path the way such a lambda is: the method of the compilation it names is
-/// held to the bans and reaches what it calls, and so is every override of it that <c>this</c> can be when the group
-/// names one on <c>this</c>. Otherwise only calls reach: a method group, an event handler or a lambda carries none of
-/// what it would run, and neither a call into another assembly nor one that builds what a <c>throw</c> throws, which
-/// runs only as the frame faults, is followed; nor is a member marked <c>[ColdPath]</c>. Any other call through an
-/// interface or a virtual member reaches only that member's own body.</summary>
+/// the frame-path member that reaches it. A call through an interface member, or to a virtual or abstract member,
+/// also reaches every implementation or override of it in the compilation that its receiver can be: any type the
+/// receiver's static type names, derives from or implements, or satisfies the constraints of a type parameter, a
+/// static abstract member called through one included. A method group converted to a marked delegate type or passed
+/// to a marked parameter is a frame path the way such a lambda is: the method of the compilation it names is held to
+/// the bans and reaches what it calls, and so is every implementation or override of it that its receiver can be.
+/// Otherwise only calls reach: a method group, an event handler or a lambda carries none of what it would run, and
+/// neither a call into another assembly nor one that builds what a <c>throw</c> throws, which runs only as the frame
+/// faults, is followed; nor is a member marked <c>[ColdPath]</c>, and a call through a cold interface or virtual
+/// member reaches none of its implementations.</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
 {
@@ -45,11 +46,27 @@ public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
         {
             var graph = new CallGraph(start.Compilation);
             start.RegisterOperationBlockAction(graph.Add);
+            start.RegisterSymbolAction(graph.Add, SymbolKind.NamedType);
             start.RegisterCompilationEndAction(graph.Report);
         });
     }
 
-    readonly record struct Hook(IMethodSymbol Method, INamedTypeSymbol Self);
+    readonly record struct Hook(IMethodSymbol Method, ITypeSymbol Receiver);
+
+    sealed class SameHook : IEqualityComparer<Hook>
+    {
+        public static readonly SameHook Instance = new();
+
+        public bool Equals(Hook x, Hook y) =>
+            SymbolEqualityComparer.Default.Equals(x.Method, y.Method)
+            && SymbolEqualityComparer.Default.Equals(x.Receiver, y.Receiver);
+
+        public int GetHashCode(Hook hook) =>
+            unchecked(
+                SymbolEqualityComparer.Default.GetHashCode(hook.Method) * 31
+                + SymbolEqualityComparer.Default.GetHashCode(hook.Receiver)
+            );
+    }
 
     sealed class Member(ISymbol symbol, bool root, bool cold)
     {
@@ -76,6 +93,18 @@ public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
         readonly ConcurrentBag<ISymbol> _chained = [];
         readonly ConcurrentBag<ISymbol> _carried = [];
         readonly ConcurrentBag<Hook> _carriedHooks = [];
+        readonly ConcurrentBag<INamedTypeSymbol> _types = [];
+
+        public void Add(SymbolAnalysisContext context)
+        {
+            if (
+                context.Symbol is INamedTypeSymbol
+                {
+                    TypeKind: TypeKind.Class or TypeKind.Struct
+                } type
+            )
+                _types.Add(type);
+        }
 
         public void Add(OperationBlockAnalysisContext context)
         {
@@ -149,7 +178,12 @@ public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
                             } creation
                         && FramePaths.IsCarrier(creation)
                     )
-                        Carry(new Call(reference.Method, reference.Instance));
+                        Carry(
+                            new Call(
+                                reference.Method,
+                                Calls.On(reference.Instance, reference.ConstrainedToType)
+                            )
+                        );
                     if (member is null)
                         break;
                     if (bans)
@@ -180,21 +214,21 @@ public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
                 _carriedHooks.Add(hook);
         }
 
-        // A base call runs the member it names; any other call on this runs whichever override this is.
+        // A value or a sealed class runs the override the call already names.
         static Hook? Dispatched(Call call) =>
-            call
-                is {
-                    Method: { IsStatic: false, IsSealed: false } method,
-                    Receiver: IInstanceReferenceOperation
-                    {
-                        ReferenceKind: InstanceReferenceKind.ContainingTypeInstance,
-                        Syntax: not BaseExpressionSyntax,
-                        Type: INamedTypeSymbol self,
-                    },
-                }
-            && (method.IsVirtual || method.IsAbstract || method.IsOverride)
-            && method.ContainingType.TypeKind == TypeKind.Class
-                ? new Hook(Symbols.Definition(method), self.OriginalDefinition)
+            call is { Receiver: { } receiver, Method: var method }
+            && (
+                method.ContainingType.TypeKind == TypeKind.Interface
+                    ? method.IsAbstract || method.IsVirtual
+                    : method.ContainingType.TypeKind == TypeKind.Class
+                        && method is { IsStatic: false, IsSealed: false }
+                        && (method.IsVirtual || method.IsAbstract || method.IsOverride)
+                        && (
+                            receiver is ITypeParameterSymbol
+                            || receiver is { IsValueType: false, IsSealed: false }
+                        )
+            )
+                ? new Hook(method, receiver)
                 : null;
 
         ISymbol? Normalize(ISymbol? symbol)
@@ -262,22 +296,8 @@ public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
                 known.Bans.AddRange(member.Bans);
             }
 
-            var overrides = new Dictionary<ISymbol, List<IMethodSymbol>>(
-                SymbolEqualityComparer.Default
-            );
-            foreach (var symbol in members.Keys)
-            {
-                if (symbol is not IMethodSymbol { IsOverride: true } method)
-                    continue;
-                for (var overridden = method.OverriddenMethod; overridden is not null; )
-                {
-                    var key = Symbols.Definition(overridden);
-                    if (!overrides.TryGetValue(key, out var list))
-                        overrides.Add(key, list = []);
-                    list.Add(method);
-                    overridden = overridden.OverriddenMethod;
-                }
-            }
+            var dispatches = new Dispatches(_assembly, _types);
+            var targets = new Dictionary<Hook, List<ISymbol>>(SameHook.Instance);
 
             var initializers = new Dictionary<ISymbol, List<ISymbol>>(
                 SymbolEqualityComparer.Default
@@ -308,7 +328,7 @@ public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
 
             var carried = new List<ISymbol>(_carried);
             foreach (var hook in _carriedHooks)
-                carried.AddRange(Overriding(hook));
+                carried.AddRange(Targets(hook));
             carried.Sort(Symbols.Order);
             foreach (var symbol in carried)
                 Reach(symbol, null);
@@ -323,7 +343,7 @@ public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
                         Reach(callee, caller);
                     foreach (var hook in member.Hooks)
                     {
-                        foreach (var method in Overriding(hook))
+                        foreach (var method in Targets(hook))
                             Reach(method, caller);
                     }
                 }
@@ -374,27 +394,31 @@ public sealed class FramePathReachAnalyzer : DiagnosticAnalyzer
                     );
             }
 
-            IEnumerable<IMethodSymbol> Overriding(Hook hook)
+            // A call through a cold member stops there, whatever implements it.
+            List<ISymbol> Targets(Hook hook)
             {
-                if (!overrides.TryGetValue(hook.Method, out var overriding))
-                    yield break;
-                foreach (var method in overriding)
+                if (targets.TryGetValue(hook, out var known))
+                    return known;
+                var methods = new List<ISymbol>();
+                if (!Cold(Normalize(hook.Method) ?? Symbols.Definition(hook.Method)))
                 {
-                    if (method.ContainingType.DerivesFrom(hook.Self))
-                        yield return method;
+                    foreach (var method in dispatches.Of(hook.Method, hook.Receiver))
+                    {
+                        if (Normalize(method) is { } implementation)
+                            methods.Add(implementation);
+                    }
+                    methods.Sort(Symbols.Order);
                 }
+                targets.Add(hook, methods);
+                return methods;
             }
+
+            bool Cold(ISymbol symbol) =>
+                members.TryGetValue(symbol, out var known) ? known.Cold : FramePaths.IsCold(symbol);
 
             void Reach(ISymbol callee, ISymbol? caller)
             {
-                if (
-                    reachedFrom.ContainsKey(callee)
-                    || (
-                        members.TryGetValue(callee, out var known)
-                            ? known.Cold
-                            : FramePaths.IsCold(callee)
-                    )
-                )
+                if (reachedFrom.ContainsKey(callee) || Cold(callee))
                     return;
                 reachedFrom.Add(callee, caller);
                 queue.Enqueue(callee);

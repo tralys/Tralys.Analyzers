@@ -22,7 +22,7 @@
     <Company>Tralys</Company>
     <Product>Tralys.Analyzers</Product>
     <Copyright>Copyright (c) Tralys.Analyzers contributors</Copyright>
-    <VersionPrefix>0.3.0</VersionPrefix>
+    <VersionPrefix>0.4.0</VersionPrefix>
     <IsPackable>false</IsPackable>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/tralys/Tralys.Analyzers</PackageProjectUrl>

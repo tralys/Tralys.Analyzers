@@ -66,15 +66,18 @@ iterators and allocating enumerators, `params` arrays, string concatenation, cap
   frame paths in its consumers' code.
 - On a delegate type it marks every lambda converted to it, and on a parameter every lambda passed to it. A method
   group converted to it or passed to it marks the method it names, when that method is in the same compilation, and
-  every override of it in the compilation that `this` can be when the group names one on `this`.
+  every override or implementation of it in the compilation that its receiver can be.
 - Every member of the same compilation a frame path calls is held to the same rules, directly or through other members,
-  and the report names the frame path that reaches it. A call to a virtual or abstract member on `this` also reaches
-  every override in the compilation that `this` can be, so a base that seals its frame-path member and calls hooks
-  holds the hooks' overrides too. A delegate, a handler or a lambda is no call, and neither is one into another
-  assembly; mark a hook `[FramePath]` itself when its overrides live in other assemblies.
+  and the report names the frame path that reaches it. A call through an interface member, or to a virtual or abstract
+  member, also reaches every implementation or override in the compilation that its receiver can be: a base that seals
+  its frame-path member and calls hooks holds the hooks' overrides, and a call through `IRule.Allow` on a field typed
+  `IRule` holds every `Allow` of a type in the compilation that implements `IRule`. A delegate, a handler or a lambda
+  is no call, and neither is one into another assembly; mark a hook `[FramePath]` itself when its implementations live
+  in assemblies that never call it.
 
 `[ColdPath]` marks a member that runs once for what it makes, such as a cache filled on first use, or a frame-path
-member that only runs at startup. It is no frame path, even where it overrides one, and the reach stops at it.
+member that only runs at startup. It is no frame path, even where it overrides one, and the reach stops at it: on an
+interface or virtual member, a call through it reaches none of its implementations.
 
 The package generates both attributes into each assembly that uses it (`Tralys.Analyzers.FramePathAttribute`,
 `Tralys.Analyzers.ColdPathAttribute`), and a mark read from a referenced assembly counts as one.

@@ -28,16 +28,6 @@ static class Symbols
         return definition.ContainingType is null && name == metadataName;
     }
 
-    public static bool DerivesFrom(this ITypeSymbol type, INamedTypeSymbol ancestor)
-    {
-        for (var at = type as INamedTypeSymbol; at is not null; at = at.BaseType)
-        {
-            if (SymbolEqualityComparer.Default.Equals(at.OriginalDefinition, ancestor))
-                return true;
-        }
-        return false;
-    }
-
     public static IMethodSymbol Definition(IMethodSymbol method)
     {
         method = (method.ReducedFrom ?? method).OriginalDefinition;

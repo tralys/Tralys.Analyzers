@@ -368,7 +368,7 @@ public sealed class FramePathTests
     }
 
     [Test]
-    public async Task A_virtual_call_on_this_reaches_the_overrides_this_can_be()
+    public async Task A_virtual_call_reaches_the_overrides_its_receiver_can_be()
     {
         const string source = """
             using System.Collections.Generic;
@@ -440,8 +440,192 @@ public sealed class FramePathTests
             .That(await Reached(source))
             .IsEquivalentTo([
                 ("TRA0008", Harness.LineOf(source, "Data.Values.Max()")),
+                ("TRA0008", Harness.LineOf(source, "Data.Values.Sum()")),
                 ("TRA0008", Harness.LineOf(source, "Data.Values.Min()")),
             ]);
+    }
+
+    [Test]
+    public async Task An_interface_call_reaches_the_implementations_its_receiver_can_be()
+    {
+        const string source = """
+            using System;
+            using System.Collections;
+            using System.Collections.Generic;
+            using System.Linq;
+            using Tralys.Analyzers;
+
+            static class Data
+            {
+                public static readonly IEnumerable<int> Values = new List<int>();
+            }
+
+            interface IRule
+            {
+                bool Allow(int at);
+
+                int Cost { get; }
+            }
+
+            sealed class Gate : IRule
+            {
+                public bool Allow(int at) => Data.Values.Any();
+
+                public int Cost => Data.Values.Sum();
+            }
+
+            abstract class Pool : IRule
+            {
+                public abstract bool Allow(int at);
+
+                int IRule.Cost => 0;
+            }
+
+            sealed class Deep : Pool
+            {
+                public override bool Allow(int at) => Data.Values.Max() > at;
+            }
+
+            interface IRow<T>
+            {
+                void Fill(T value);
+
+                static abstract int Width();
+            }
+
+            sealed class Count : IRow<int>
+            {
+                public void Fill(int value) => _ = Data.Values.Min();
+
+                public static int Width() => Data.Values.Count();
+            }
+
+            sealed class Name : IRow<string>
+            {
+                public void Fill(string value) => _ = Data.Values.First();
+
+                public static int Width() => Data.Values.Last();
+            }
+
+            interface ILease : IDisposable;
+
+            sealed class Lease : ILease
+            {
+                public void Dispose() => _ = Data.Values.Average();
+            }
+
+            struct Walk : IDisposable
+            {
+                public int Current => 0;
+
+                public bool MoveNext() => false;
+
+                public void Dispose() => _ = Data.Values.LongCount();
+            }
+
+            readonly struct Steps
+            {
+                public Walk GetEnumerator() => default;
+            }
+
+            sealed class Bag : IEnumerable<int>
+            {
+                public IEnumerator<int> GetEnumerator() => Data.Values.Reverse().GetEnumerator();
+
+                IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+
+            sealed class View
+            {
+                IRule _rule = new Gate();
+                IRow<int> _row = new Count();
+                ILease _lease = new Lease();
+                int[] _slots = new int[4];
+
+                [FramePath]
+                void Frame()
+                {
+                    _ = _rule.Allow(_rule.Cost);
+                    _row.Fill(1);
+                    _ = Width<Count>();
+                    using (_lease) { }
+                    foreach (var step in new Steps()) { }
+                    foreach (var slot in _slots) { }
+                }
+
+                static int Width<T>() where T : IRow<int> => T.Width();
+            }
+            """;
+
+        await Assert
+            .That(await Reached(source))
+            .IsEquivalentTo([
+                ("TRA0008", Harness.LineOf(source, "Data.Values.Any()")),
+                ("TRA0008", Harness.LineOf(source, "Data.Values.Sum()")),
+                ("TRA0008", Harness.LineOf(source, "Data.Values.Max()")),
+                ("TRA0008", Harness.LineOf(source, "Data.Values.Min()")),
+                ("TRA0008", Harness.LineOf(source, "Data.Values.Count()")),
+                ("TRA0008", Harness.LineOf(source, "Data.Values.Average()")),
+                ("TRA0008", Harness.LineOf(source, "Data.Values.LongCount()")),
+            ]);
+    }
+
+    [Test]
+    public async Task A_cold_implementation_or_member_stops_the_reach_through_a_call_on_it()
+    {
+        const string source = """
+            using System.Collections.Generic;
+            using System.Linq;
+            using Tralys.Analyzers;
+
+            static class Data
+            {
+                public static readonly IEnumerable<int> Values = new List<int>();
+            }
+
+            interface IScript
+            {
+                void Step();
+
+                [ColdPath]
+                void Load();
+            }
+
+            sealed class Boss : IScript
+            {
+                public void Step() => Fight();
+
+                public void Load() => _ = Data.Values.Sum();
+
+                static void Fight() => _ = Data.Values.Min();
+            }
+
+            sealed class Intro : IScript
+            {
+                [ColdPath]
+                public void Step() => Speak();
+
+                public void Load() { }
+
+                static void Speak() => _ = Data.Values.Max();
+            }
+
+            sealed class Runner
+            {
+                IScript _script = new Boss();
+
+                [FramePath]
+                void Frame()
+                {
+                    _script.Step();
+                    _script.Load();
+                }
+            }
+            """;
+
+        await Assert
+            .That(await Reached(source))
+            .IsEquivalentTo([("TRA0008", Harness.LineOf(source, "Data.Values.Min()"))]);
     }
 
     [Test]

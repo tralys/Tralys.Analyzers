@@ -5,6 +5,21 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `[FramePath]` marks code that runs every frame, and TRA0008–TRA0013 reject LINQ, iterators and allocating
+  enumerators, `params` arrays, string concatenation, capturing delegates and boxing in it and in every member of the
+  compilation it calls. The rules and the `[FramePath]` and `[ColdPath]` markers come from Tralys.Ui, whose
+  TRL2001–TRL2006 they replace, and the package generates both markers into each assembly that uses it. Unlike
+  Tralys.Ui's:
+  - a member carrying an attribute whose class is marked `[FramePath]` is a frame path;
+  - a call on `this` to a virtual or abstract member reaches every override in the compilation that `this` can be;
+  - `[ColdPath]` on a frame-path member, an override of one included, takes it off the frame path and stops the reach
+    through it;
+  - `Enum.HasFlag` is not reported as boxing, since the JIT removes both boxes.
+
 ## [0.2.0] - 2026-12-04
 
 ### Added

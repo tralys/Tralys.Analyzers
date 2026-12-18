@@ -47,7 +47,7 @@ public sealed class OwnedByTests
 
         var reported = await Harness.AnalyzeGenerated(
             new OwnedByAnalyzer(),
-            new OwnedByAttributeSource(),
+            new AttributeSource(),
             source
         );
 
@@ -83,7 +83,7 @@ public sealed class OwnedByTests
 
         var reported = await Harness.AnalyzeGenerated(
             new OwnedByAnalyzer(),
-            new OwnedByAttributeSource(),
+            new AttributeSource(),
             source
         );
 
@@ -97,7 +97,7 @@ public sealed class OwnedByTests
     {
         var store = Harness.ReferenceGenerated(
             "Store",
-            new OwnedByAttributeSource(),
+            new AttributeSource(),
             """
             using Tralys.Analyzers;
 
@@ -123,7 +123,7 @@ public sealed class OwnedByTests
 
         var reported = await Harness.AnalyzeGenerated(
             new OwnedByAnalyzer(),
-            new OwnedByAttributeSource(),
+            new AttributeSource(),
             source,
             store
         );

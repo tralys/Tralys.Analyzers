@@ -13,12 +13,18 @@ It is a development dependency, so it never reaches the consumers of a package t
 | Rule | Severity | Reports |
 |---|---|---|
 | TRA0001 | Error | A null-forgiving operator: `x!`, `null!`, `default!` |
-| TRA0002 | Error | A `[SuppressMessage]` naming TRA0001, TRA0003, TRA0004, TRA0005, TRA0006 or TRA0007 |
+| TRA0002 | Error | A `[SuppressMessage]` naming any other rule here |
 | TRA0003 | Error | `#nullable disable`, a `#pragma` or `.editorconfig` severity that silences a nullable warning |
 | TRA0004 | Error | `Nullable` not `enable`, warning level 0, `NoWarn`/`WarningsNotAsErrors` for a nullable warning |
 | TRA0005 | Error | `[AllowNull]` or `[NotNull]` on a field or auto-property |
 | TRA0006 | Error | A call, method reference or property access to an `[OwnedBy]` step from outside its owners |
 | TRA0007 | Error | An `[OwnedBy]` owner member name that names no member, or several |
+| TRA0008 | Error | LINQ on a frame path |
+| TRA0009 | Error | An iterator or an allocating enumerator on a frame path |
+| TRA0010 | Error | A `params` array allocated on a frame path |
+| TRA0011 | Error | String concatenation or interpolation into a string on a frame path |
+| TRA0012 | Error | A capturing lambda or a delegate over an instance on a frame path |
+| TRA0013 | Error | Boxing on a frame path |
 
 ## The compiler's null checks stay on
 
@@ -47,3 +53,26 @@ the build, so a new path goes through the owner instead of sequencing the steps 
 `[OwnedBy(typeof(Teardown), nameof(Teardown.Leave))]` admits only the members named. The package generates the attribute
 into each assembly that uses it (`Tralys.Analyzers.OwnedByAttribute`), and a call from an assembly that references it is
 held to it too.
+
+## Code that runs every frame allocates nothing
+
+`[FramePath]` marks code that runs every frame, and TRA0008–TRA0013 then reject what would allocate in it: LINQ,
+iterators and allocating enumerators, `params` arrays, string concatenation, capturing delegates and boxing. What a
+`throw` builds is exempt, since only a failure runs it, and so is `Enum.HasFlag`, whose boxes the JIT removes.
+
+- On a member it marks that member, every override and interface implementation of it in any assembly, and its
+  accessors; on a type, every member of the type.
+- On an attribute class it marks every member that carries the attribute, so a library can make its per-frame hooks
+  frame paths in its consumers' code.
+- On a delegate type it marks every lambda converted to it, and on a parameter every lambda passed to it.
+- Every member of the same compilation a frame path calls is held to the same rules, directly or through other members,
+  and the report names the frame path that reaches it. A call to a virtual or abstract member on `this` also reaches
+  every override in the compilation that `this` can be, so a base that seals its frame-path member and calls hooks
+  holds the hooks' overrides too. A delegate, a handler or a lambda is no call, and neither is one into another
+  assembly; mark a hook `[FramePath]` itself when its overrides live in other assemblies.
+
+`[ColdPath]` marks a member that runs once for what it makes, such as a cache filled on first use, or a frame-path
+member that only runs at startup. It is no frame path, even where it overrides one, and the reach stops at it.
+
+The package generates both attributes into each assembly that uses it (`Tralys.Analyzers.FramePathAttribute`,
+`Tralys.Analyzers.ColdPathAttribute`), and a mark read from a referenced assembly counts as one.

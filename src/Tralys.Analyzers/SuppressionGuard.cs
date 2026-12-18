@@ -19,6 +19,12 @@ public sealed class SuppressionGuard : IIncrementalGenerator
         "TRA0005",
         "TRA0006",
         "TRA0007",
+        "TRA0008",
+        "TRA0009",
+        "TRA0010",
+        "TRA0011",
+        "TRA0012",
+        "TRA0013",
     ];
 
     static readonly DiagnosticDescriptor Suppressed = new(

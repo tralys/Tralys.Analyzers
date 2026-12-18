@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -31,12 +32,17 @@ static class Harness
         IIncrementalGenerator generator,
         string source,
         params MetadataReference[] references
-    )
-    {
-        var generated = CompileGenerated("Sample", generator, source, references);
-        var reported = await generated.WithAnalyzers([analyzer]).GetAnalyzerDiagnosticsAsync();
-        return reported.Select(Located);
-    }
+    ) => (await ReportGenerated(analyzer, generator, source, references)).Select(Located);
+
+    public static async Task<ImmutableArray<Diagnostic>> ReportGenerated(
+        DiagnosticAnalyzer analyzer,
+        IIncrementalGenerator generator,
+        string source,
+        params MetadataReference[] references
+    ) =>
+        await CompileGenerated("Sample", generator, source, references)
+            .WithAnalyzers([analyzer])
+            .GetAnalyzerDiagnosticsAsync();
 
     public static MetadataReference ReferenceGenerated(
         string name,
